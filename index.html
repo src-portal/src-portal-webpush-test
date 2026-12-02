@@ -5,4 +5,38 @@ function decode(s){return Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,
 btn.onclick=async()=>{btn.disabled=true;unsubscribe.disabled=true;try{const p=await Notification.requestPermission();if(p!=='granted')throw Error('通知許可: '+p);let s=await reg.pushManager.getSubscription();if(s&&(!s.options.applicationServerKey||new Uint8Array(s.options.applicationServerKey).some((v,i)=>v!==publicKey[i])||s.options.applicationServerKey.byteLength!==publicKey.length))throw Error('既存購読の公開鍵が異なります。購読解除後に再購読してください');if(!s)s=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:publicKey});result.value=JSON.stringify(s);statusEl.textContent='通知購読成功';local.disabled=false;}catch(e){statusEl.textContent=String(e);}finally{btn.disabled=false;unsubscribe.disabled=false;}};
 unsubscribe.onclick=async()=>{if(!confirm('この端末の通知購読を解除しますか？'))return;btn.disabled=true;unsubscribe.disabled=true;try{const s=await reg.pushManager.getSubscription();if(s){await s.unsubscribe();if(await reg.pushManager.getSubscription())throw Error('購読解除を確認できませんでした');}result.value='';statusEl.textContent='購読解除完了 / 通知を許可・購読 を押してください';}catch(e){statusEl.textContent=String(e);}finally{btn.disabled=false;unsubscribe.disabled=false;}};
 local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{body:'端末内テスト（Web Push送信ではありません）',icon:'./icon-192.png'});statusEl.textContent='端末内通知を要求しました';}catch(e){statusEl.textContent=String(e);}};
-</script></html>
+</script>
+<hr>
+<section aria-labelledby="google-heading">
+<h2 id="google-heading">管理者 Google認証テスト</h2>
+<p>Googleアカウントによる本人確認の動作テストです。管理者権限の付与や通知送信は行いません。取得したIDトークンは保存せず、SRCのサーバーにも送信しません。</p>
+<div id="google-button"></div>
+<pre id="google-status" role="status">Google認証ライブラリ読み込み中</pre>
+</section>
+<script>
+(() => {
+  const status = document.getElementById('google-status');
+  const script = document.createElement('script');
+  script.src = 'https://accounts.google.com/gsi/client';
+  script.async = true;
+  script.onload = () => {
+    try {
+      google.accounts.id.initialize({
+        client_id: '652363592332-m943um1ldta9p3ts3te7iscrqjdsvf5o.apps.googleusercontent.com',
+        ux_mode: 'popup',
+        auto_select: false,
+        callback: response => {
+          status.textContent = typeof response?.credential === 'string' && response.credential.length > 0
+            ? 'Google IDトークン取得成功 / サーバー検証・管理者権限確認は未実施'
+            : 'Google IDトークン取得失敗';
+        }
+      });
+      google.accounts.id.renderButton(document.getElementById('google-button'), {theme:'outline',size:'large',text:'signin_with',locale:'ja'});
+      status.textContent = 'Google認証準備完了';
+    } catch (e) { status.textContent = 'Google認証初期化エラー'; }
+  };
+  script.onerror = () => { status.textContent = 'Google認証ライブラリ読み込み失敗'; };
+  document.head.appendChild(script);
+})();
+</script>
+</html>
