@@ -18,6 +18,11 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
   <button id="session-check">管理者セッション確認</button>
   <button id="session-logout">ログアウト</button>
   <pre id="session-result" role="status"></pre>
+  <hr><h3>管理者 Web Push通知送信（TEST）</h3>
+  <label>送信対象 <select id="push-target"><option value="pc">PCのみ</option><option value="iphone">iPhoneのみ</option><option value="both">PC・iPhone両方</option></select></label>
+  <p><label>タイトル（最大40文字）<input id="push-title" maxlength="40" style="width:100%;box-sizing:border-box"></label></p>
+  <label>本文（最大120文字）<textarea id="push-body" maxlength="120" style="height:100px"></textarea></label>
+  <button id="push-send">送信内容を確認</button><pre id="push-result" role="status"></pre>
 </div>
 </section>
 <script>
@@ -30,9 +35,29 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
   const time = document.getElementById('session-time');
   const check = document.getElementById('session-check');
   const feedback = document.getElementById('session-result');
+  const send=document.getElementById('push-send'), sendResult=document.getElementById('push-result');
+  let sending=false;
+  send.onclick=async()=>{
+    tick();if(!sessionToken||sending)return;
+    const target=document.getElementById('push-target').value;
+    const title=document.getElementById('push-title').value.trim();
+    const body=document.getElementById('push-body').value.trim();
+    if(!title||!body||title.length>40||body.length>120){sendResult.textContent='タイトル・本文を確認してください';return;}
+    const names={pc:'PCのみ',iphone:'iPhoneのみ',both:'PC・iPhone両方'};
+    if(!confirm('TEST通知を送信しますか？\n対象: '+names[target]+'\nタイトル: '+title+'\n本文: '+body))return;
+    tick();if(!sessionToken)return;
+    const current=generation;sending=true;send.disabled=true;sendResult.textContent='送信中';
+    try {
+      const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/admin-send-test',{method:'POST',headers:{Authorization:'Bearer '+sessionToken,'Content-Type':'application/json'},body:JSON.stringify({target,title,body}),cache:'no-store',credentials:'omit',redirect:'error'});
+      const data=await r.json();if(current!==generation)return;
+      if(r.status===401||r.status===403){clearSession('管理者セッション拒否 HTTP '+r.status);return;}
+      sendResult.textContent=r.ok&&Array.isArray(data.results)?data.results.map(x=>x.device+': '+(x.accepted?'受付成功':'失敗')+(x.status?' HTTP '+x.status:'')).join('\n'):'送信失敗 HTTP '+r.status;
+    } catch {if(current===generation)sendResult.textContent='通信エラー（送信結果不明。再送前に通知を確認してください）';}
+    finally {sending=false;send.disabled=false;}
+  };
   function clearSession(message) {
     generation++; sessionToken=null; expiresAt=0; panel.hidden=true;
-    feedback.textContent=''; check.disabled=false;
+    feedback.textContent=''; check.disabled=false; sendResult.textContent='';
     if(message) status.textContent=message;
   }
   function tick() {
