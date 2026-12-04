@@ -13,12 +13,50 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
 <div id="google-button"></div>
 <pre id="google-status" role="status">Google認証ライブラリ読み込み中</pre>
 <button id="bootstrap-download" hidden>初期登録用ファイルを保存（5分以内）</button>
+<div id="admin-session" hidden>
+  <p id="session-time" role="status"></p>
+  <button id="session-check">管理者セッション確認</button>
+  <button id="session-logout">ログアウト</button>
+  <pre id="session-result" role="status"></pre>
+</div>
 </section>
 <script>
 (() => {
   const status = document.getElementById('google-status');
   const download = document.getElementById('bootstrap-download');
   let proof = null;
+  let sessionToken = null, expiresAt = 0, generation = 0;
+  const panel = document.getElementById('admin-session');
+  const time = document.getElementById('session-time');
+  const check = document.getElementById('session-check');
+  const feedback = document.getElementById('session-result');
+  function clearSession(message) {
+    generation++; sessionToken=null; expiresAt=0; panel.hidden=true;
+    feedback.textContent=''; check.disabled=false;
+    if(message) status.textContent=message;
+  }
+  function tick() {
+    if(!sessionToken) return;
+    const left=Math.ceil(expiresAt-Date.now()/1000);
+    if(left<=0) { clearSession('管理者セッション期限切れ / Google再認証が必要'); return; }
+    time.textContent='管理者ログイン有効 / 残り '+Math.floor(left/60)+'分 '+(left%60)+'秒';
+  }
+  setInterval(tick,1000);
+  window.addEventListener('pageshow',e=>{if(e.persisted) clearSession('Google再認証が必要');});
+  document.getElementById('session-logout').onclick=()=>clearSession('ログアウトしました / Google再認証が必要');
+  check.onclick=async()=>{
+    tick(); if(!sessionToken) return;
+    const current=generation; check.disabled=true;
+    try {
+      const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/admin-session-check',{method:'POST',headers:{Authorization:'Bearer '+sessionToken},cache:'no-store',credentials:'omit',redirect:'error'});
+      const data=await r.json();
+      if(current!==generation) return;
+      if(r.ok && data.authorized===true) feedback.textContent='管理者セッション確認成功';
+      else if(r.status===401 || r.status===403) clearSession('管理者セッション拒否 HTTP '+r.status);
+      else feedback.textContent='セッション確認失敗 HTTP '+r.status;
+    } catch { if(current===generation) feedback.textContent='セッション確認通信エラー'; }
+    finally { if(current===generation) check.disabled=false; }
+  };
   download.onclick = () => { if (!proof) return; const url = URL.createObjectURL(new Blob([JSON.stringify({proof})],{type:'application/json'})); const a = document.createElement('a'); a.href=url; a.download='SRC_ADMIN_BOOTSTRAP.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); proof=null; download.hidden=true; };
   const script = document.createElement('script');
   script.src = 'https://accounts.google.com/gsi/client';
@@ -31,14 +69,19 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
         auto_select: false,
         callback: async response => {
           if (typeof response?.credential !== 'string' || !response.credential) { status.textContent = 'Google IDトークン取得失敗'; return; }
+          clearSession(); const current=generation;
           proof=null; download.hidden=true;
           status.textContent = 'サーバー検証中';
           try {
             const r = await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/google-auth-test', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential:response.credential}),cache:'no-store',credentials:'omit',redirect:'error'});
             const data = await r.json();
+            if(current!==generation) return;
+            if(r.ok && data.verified===true && data.admin===true && typeof data.sessionToken==='string' && Number.isInteger(data.expiresAt)) {
+              sessionToken=data.sessionToken; expiresAt=data.expiresAt; panel.hidden=false; tick();
+            }
             status.textContent = r.ok && data.verified === true ? (data.admin === true ? 'Google認証成功 / 管理者登録済み' : 'Google認証成功 / 管理者権限なし') : 'サーバー検証失敗 HTTP '+r.status;
             if (r.ok && typeof data.bootstrapProof === 'string') { proof=data.bootstrapProof; download.hidden=false; status.textContent += ' / 初期登録可能'; }
-          } catch { status.textContent = 'サーバー通信エラー'; }
+          } catch { if(current===generation) status.textContent = 'サーバー通信エラー'; }
         }
       });
       google.accounts.id.renderButton(document.getElementById('google-button'), {theme:'outline',size:'large',text:'signin_with',locale:'ja'});
