@@ -136,4 +136,28 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
   document.head.appendChild(script);
 })();
 </script>
+<hr>
+<section aria-labelledby="member-check-heading">
+<h2 id="member-check-heading">メンバー通知登録コード認証（TEST）</h2>
+<p>対象：テスト専用の架空メンバー。認証のみで、端末登録・使用回数の消費は行いません。</p>
+<label>登録コード（8文字） <input id="member-code" type="password" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+<button id="member-check">登録コードを認証</button>
+<pre id="member-check-result" role="status"></pre>
+</section>
+<script>
+(() => {
+ const input=document.getElementById('member-code'),button=document.getElementById('member-check'),out=document.getElementById('member-check-result');
+ button.onclick=async()=>{
+  if(button.disabled)return;
+  const code=input.value.trim().toUpperCase();
+  if(!/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/.test(code)){out.textContent='登録コードの形式を確認してください';return;}
+  input.value='';button.disabled=true;out.textContent='認証中';
+  try {
+   const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/registration-code-check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({memberId:'registration-test-member',code}),cache:'no-store',credentials:'omit',redirect:'error'});
+   const data=await r.json();
+   out.textContent=r.ok&&data.verified===true?'登録コード認証成功（端末未登録）':r.status===429?'認証制限中 / 時間をおいて再試行してください':r.status===401?'登録コード認証拒否':'認証処理失敗 HTTP '+r.status;
+  } catch {out.textContent='認証通信エラー';} finally {button.disabled=false;}
+ };
+})();
+</script>
 </html>
