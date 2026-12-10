@@ -160,4 +160,22 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
  };
 })();
 </script>
-</html>
+<hr><section><h2>メンバー端末登録（TEST）</h2><p>架空メンバー専用。管理者用とは別のブラウザプロファイルで、先に通知を許可・購読してください。</p><label>登録コード（8文字） <input id="enroll-code" type="password" maxlength="8" autocomplete="off"></label><button id="enroll">端末登録</button><pre id="enroll-result" role="status"></pre></section>
+<script>
+(()=>{
+ const b=document.getElementById('enroll'),i=document.getElementById('enroll-code'),o=document.getElementById('enroll-result');
+ b.onclick=async()=>{
+  const code=i.value.trim().toUpperCase();if(!/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/.test(code)){o.textContent='登録コードの形式を確認してください';return;}
+  b.disabled=true;
+  try{
+   if(!reg||Notification.permission!=='granted'){o.textContent='先に通知を許可・購読してください';return;}
+   const s=await reg.pushManager.getSubscription();if(!s){o.textContent='先に通知を許可・購読してください';return;}
+   const key='src-webpush-test-device-v1';let d=JSON.parse(localStorage.getItem(key)||'null');
+   if(!d){d={deviceId:crypto.randomUUID(),deviceToken:Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('')};localStorage.setItem(key,JSON.stringify(d));}
+   i.value='';o.textContent='登録中';
+   const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/register-member-device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({memberId:'registration-test-member',code,deviceId:d.deviceId,deviceToken:d.deviceToken,subscription:s.toJSON()}),cache:'no-store',credentials:'omit',redirect:'error'});
+   const j=await r.json();o.textContent=r.ok&&j.registered===true?(j.newDevice?'端末登録成功（新規）':'登録済み端末（追加消費なし）'):r.status===409?'既存購読との競合 / 別プロファイルを使用してください':r.status===429?'認証制限中':r.status===401?'登録コード認証拒否':'登録失敗 HTTP '+r.status;
+  }catch{o.textContent='通信または端末保存エラー / 同じ端末で再試行してください';}finally{b.disabled=false;}
+ };
+})();
+</script></html>
