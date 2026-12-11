@@ -27,6 +27,14 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
   <p>対象：テスト専用の架空メンバー（registration-test-member）</p>
   <button id="registration-issue">テストコード発行・再発行</button>
   <pre id="registration-result" role="status"></pre>
+  <hr><h3>登録状況・一括発行（TEST）</h3>
+  <p>架空メンバー5名のみ。発行コードはその場で保存してください。</p>
+  <button id="mg-refresh">登録状況を取得</button> <button id="mg-bulk">未登録者へ一括発行</button>
+  <label>表示 <select id="mg-filter"><option value="all">全員</option><option value="registered">登録済み</option><option value="unregistered">未登録</option></select></label>
+  <div id="mg-list"></div><pre id="mg-message" role="status"></pre>
+  <button id="mg-status-csv" disabled>登録状況CSV</button> <button id="mg-issued-csv" disabled>発行コードCSV</button>
+  <pre id="mg-preview" style="overflow-wrap:anywhere"></pre>
+
 </div>
 </section>
 <script>
@@ -74,7 +82,45 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
     } catch {if(current===generation)issueResult.textContent='通信エラー（発行結果不明）';}
     finally {issuing=false;issue.disabled=false;}
   };
+  const mg=id=>document.getElementById('mg-'+id);
+  let mgRows=[],mgIssued=[],mgBusy=false;
+  const mgName=id=>'TEST '+(id==='registration-test-member'?'1':id.split('-').pop());
+  const mgState={none:'未発行',valid:'有効',expired:'期限切れ',exhausted:'使用済み',revoked:'無効'};
+  const mgDate=v=>v?new Date(v.replace(' ','T')+'Z').toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'';
+  function mgRender(){
+   mg('list').replaceChildren();
+   for(const r of mgRows.filter(r=>mg('filter').value==='all'||(mg('filter').value==='registered'?r.devices>0:r.devices===0))){
+    const card=document.createElement('div');card.style.cssText='border:1px solid #ccc;border-radius:8px;padding:10px;margin:8px 0';
+    const t=document.createElement('div');t.textContent=mgName(r.memberId)+' / '+(r.devices?'登録済み':'未登録')+' / 端末 '+r.devices+'台（ON '+r.enabled+'台）';card.append(t);
+    const d=document.createElement('div');d.textContent='コード: '+mgState[r.codeStatus]+(r.expiresAt?' / 期限 '+mgDate(r.expiresAt)+' / 残り '+r.remaining+'回':'');card.append(d);
+    const b=document.createElement('button');b.textContent='個別発行・再発行';b.disabled=mgBusy;b.onclick=()=>mgRequest('individual',r.memberId);card.append(b);mg('list').append(card);
+   }
+   mg('refresh').disabled=mgBusy;mg('bulk').disabled=mgBusy;mg('status-csv').disabled=!mgRows.length||mgBusy;mg('issued-csv').disabled=!mgIssued.length||mgBusy;
+  }
+  function mgClear(){mgRows=[];mgIssued=[];mg('message').textContent='';mg('preview').textContent='';mgRender();}
+  async function mgRequest(action,memberId){
+   tick();if(!sessionToken||mgBusy)return;
+   if(action!=='status'&&!confirm((action==='bulk'?'未登録・有効コードなしのメンバーに発行します。':mgName(memberId)+' の以前のコードを無効にして発行します。')+(mgIssued.length?'\n現在の発行コード表示は置き換わります。保存済みですか？':'')))return;
+   tick();if(!sessionToken)return;const current=generation;mgBusy=true;mgRender();mg('message').textContent='処理中';
+   try{
+    const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/admin-registration-management',{method:'POST',headers:{Authorization:'Bearer '+sessionToken,'Content-Type':'application/json'},body:JSON.stringify(action==='individual'?{action,memberId}:{action}),cache:'no-store',credentials:'omit',redirect:'error'});
+    const j=await r.json();if(current!==generation)return;
+    if(r.status===401||r.status===403){clearSession('管理者セッション拒否 HTTP '+r.status);return;}
+    if(!r.ok||!Array.isArray(j.rows)||!Array.isArray(j.issued))throw Error('HTTP '+r.status);
+    mgRows=j.rows;if(action!=='status'){mgIssued=j.issued;mg('preview').textContent=mgIssued.map(x=>mgName(x.memberId)+' / '+x.code+' / '+mgDate(x.expiresAt)).join('\n');}
+    mg('message').textContent=action==='status'?'登録状況取得完了':j.issued.length+'件発行（コードは今すぐ保存してください）';
+   }catch(e){if(current===generation)mg('message').textContent='処理結果不明。登録状況を取得して確認してください。 '+e.message;}
+   finally{mgBusy=false;mgRender();}
+  }
+  function mgCSV(issued){
+   tick();if(!sessionToken)return;
+   const rows=issued?[['メンバー','登録コード','発行日時(JST)','期限(JST)','残り回数'],...mgIssued.map(r=>[mgName(r.memberId),r.code,mgDate(r.issuedAt),mgDate(r.expiresAt),r.remaining])]:[['メンバー','登録端末数','ON端末数','コード状態','期限(JST)','残り回数'],...mgRows.map(r=>[mgName(r.memberId),r.devices,r.enabled,mgState[r.codeStatus],mgDate(r.expiresAt),r.remaining??''])];
+   const csv=rows.map(row=>row.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\r\n');
+   mg('preview').textContent=csv;const url=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=issued?'SRC_TEST_issued.csv':'SRC_TEST_status.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  mg('refresh').onclick=()=>mgRequest('status');mg('bulk').onclick=()=>mgRequest('bulk');mg('filter').onchange=mgRender;mg('status-csv').onclick=()=>mgCSV(false);mg('issued-csv').onclick=()=>mgCSV(true);
   function clearSession(message) {
+    mgClear();
     generation++; sessionToken=null; expiresAt=0; panel.hidden=true;
     feedback.textContent=''; check.disabled=false; sendResult.textContent=''; issueResult.textContent='';
     if(message) status.textContent=message;
@@ -140,7 +186,7 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
 <section aria-labelledby="member-check-heading">
 <h2 id="member-check-heading">メンバー通知登録コード認証（TEST）</h2>
 <p>対象：テスト専用の架空メンバー。認証のみで、端末登録・使用回数の消費は行いません。</p>
-<label>登録コード（8文字） <input id="member-code" type="password" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+<label>架空メンバー <select id="member-code-member"><option value="registration-test-member">TEST 1</option><option value="registration-test-member-2">TEST 2</option><option value="registration-test-member-3">TEST 3</option><option value="registration-test-member-4">TEST 4</option><option value="registration-test-member-5">TEST 5</option></select></label> <label>登録コード（8文字） <input id="member-code" type="password" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
 <button id="member-check">登録コードを認証</button>
 <pre id="member-check-result" role="status"></pre>
 </section>
@@ -153,14 +199,14 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
   if(!/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/.test(code)){out.textContent='登録コードの形式を確認してください';return;}
   input.value='';button.disabled=true;out.textContent='認証中';
   try {
-   const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/registration-code-check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({memberId:'registration-test-member',code}),cache:'no-store',credentials:'omit',redirect:'error'});
+   const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/registration-code-check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({memberId:document.getElementById('member-code-member').value,code}),cache:'no-store',credentials:'omit',redirect:'error'});
    const data=await r.json();
    out.textContent=r.ok&&data.verified===true?'登録コード認証成功（端末未登録）':r.status===429?'認証制限中 / 時間をおいて再試行してください':r.status===401?'登録コード認証拒否':'認証処理失敗 HTTP '+r.status;
   } catch {out.textContent='認証通信エラー';} finally {button.disabled=false;}
  };
 })();
 </script>
-<hr><section><h2>メンバー端末登録（TEST）</h2><p>架空メンバー専用。管理者用とは別のブラウザプロファイルで、先に通知を許可・購読してください。</p><label>登録コード（8文字） <input id="enroll-code" type="password" maxlength="8" autocomplete="off"></label><button id="enroll">端末登録</button><pre id="enroll-result" role="status"></pre></section>
+<hr><section><h2>メンバー端末登録（TEST）</h2><p>架空メンバー専用。管理者用とは別のブラウザプロファイルで、先に通知を許可・購読してください。</p><label>架空メンバー <select id="enroll-code-member"><option value="registration-test-member">TEST 1</option><option value="registration-test-member-2">TEST 2</option><option value="registration-test-member-3">TEST 3</option><option value="registration-test-member-4">TEST 4</option><option value="registration-test-member-5">TEST 5</option></select></label> <label>登録コード（8文字） <input id="enroll-code" type="password" maxlength="8" autocomplete="off"></label><button id="enroll">端末登録</button><pre id="enroll-result" role="status"></pre></section>
 <script>
 (()=>{
  const b=document.getElementById('enroll'),i=document.getElementById('enroll-code'),o=document.getElementById('enroll-result');
@@ -173,7 +219,7 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
    const key='src-webpush-test-device-v1';let d=JSON.parse(localStorage.getItem(key)||'null');
    if(!d){d={deviceId:crypto.randomUUID(),deviceToken:Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('')};localStorage.setItem(key,JSON.stringify(d));}
    i.value='';o.textContent='登録中';
-   const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/register-member-device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({memberId:'registration-test-member',code,deviceId:d.deviceId,deviceToken:d.deviceToken,subscription:s.toJSON()}),cache:'no-store',credentials:'omit',redirect:'error'});
+   const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/register-member-device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({memberId:document.getElementById('enroll-code-member').value,code,deviceId:d.deviceId,deviceToken:d.deviceToken,subscription:s.toJSON()}),cache:'no-store',credentials:'omit',redirect:'error'});
    const j=await r.json();o.textContent=r.ok&&j.registered===true?(j.newDevice?'端末登録成功（新規）':'登録済み端末（追加消費なし）'):r.status===409?'既存購読との競合 / 別プロファイルを使用してください':r.status===429?'認証制限中':r.status===401?'登録コード認証拒否':'登録失敗 HTTP '+r.status;
   }catch{o.textContent='通信または端末保存エラー / 同じ端末で再試行してください';}finally{b.disabled=false;}
  };
