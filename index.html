@@ -218,10 +218,39 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
    const s=await reg.pushManager.getSubscription();if(!s){o.textContent='先に通知を許可・購読してください';return;}
    const key='src-webpush-test-device-v1';let d=JSON.parse(localStorage.getItem(key)||'null');
    if(!d){d={deviceId:crypto.randomUUID(),deviceToken:Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('')};localStorage.setItem(key,JSON.stringify(d));}
-   i.value='';o.textContent='登録中';
-   const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/register-member-device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({memberId:document.getElementById('enroll-code-member').value,code,deviceId:d.deviceId,deviceToken:d.deviceToken,subscription:s.toJSON()}),cache:'no-store',credentials:'omit',redirect:'error'});
-   const j=await r.json();o.textContent=r.ok&&j.registered===true?(j.newDevice?'端末登録成功（新規）':'登録済み端末（追加消費なし）'):r.status===409?'既存購読との競合 / 別プロファイルを使用してください':r.status===429?'認証制限中':r.status===401?'登録コード認証拒否':'登録失敗 HTTP '+r.status;
+   const memberId=document.getElementById('enroll-code-member').value;i.value='';o.textContent='登録中';
+   const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/register-member-device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({memberId,code,deviceId:d.deviceId,deviceToken:d.deviceToken,subscription:s.toJSON()}),cache:'no-store',credentials:'omit',redirect:'error'});
+   const j=await r.json();if(r.ok&&j.registered===true){localStorage.setItem('src-webpush-test-device-member-v1',memberId);window.dispatchEvent(new Event('src-device-enrolled'));}o.textContent=r.ok&&j.registered===true?(j.newDevice?'端末登録成功（新規）':'登録済み端末（追加消費なし）'):r.status===409?'既存購読との競合 / 別プロファイルを使用してください':r.status===429?'認証制限中':r.status===401?'登録コード認証拒否':'登録失敗 HTTP '+r.status;
   }catch{o.textContent='通信または端末保存エラー / 同じ端末で再試行してください';}finally{b.disabled=false;}
  };
 })();
-</script></html>
+</script>
+<hr><section><h2>この端末の通知設定（TEST）</h2>
+<p>この端末のみ変更します。OFFでも購読は解除しません。</p>
+<button id="device-open" aria-expanded="false">通知設定を開く</button>
+<div id="device-panel" hidden><p id="device-state" role="status"></p>
+<label><input type="checkbox" id="device-toggle" role="switch" disabled> この端末の通知をONにする</label>
+<p><button id="device-refresh">状態を再確認</button></p></div></section>
+<script>
+(()=>{
+ const el=id=>document.getElementById('device-'+id),panel=el('panel'),toggle=el('toggle'),state=el('state');
+ let busy=false,known=null;
+ function credentials(){const d=JSON.parse(localStorage.getItem('src-webpush-test-device-v1')||'null'),memberId=localStorage.getItem('src-webpush-test-device-member-v1');return d&&memberId?{memberId,deviceId:d.deviceId,deviceToken:d.deviceToken}:null;}
+ async function request(change){
+  if(busy)return;busy=true;toggle.disabled=true;el('refresh').disabled=true;el('open').disabled=true;state.textContent='確認中';
+  try{
+   const d=credentials();if(!d){known=null;state.textContent='未登録端末 / 端末登録が必要です';return;}
+   if(change!==undefined){d.enabled=change;if(change){const s=reg&&await reg.pushManager.getSubscription();if(!s||Notification.permission!=='granted'){state.textContent='端末側の通知許可・購読を確認してください';return;}d.subscription=s.toJSON();}}
+   const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/device-notification-'+(change===undefined?'status':'setting'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d),cache:'no-store',credentials:'omit',redirect:'error'});
+   const j=await r.json();if(!r.ok||typeof j.enabled!=='boolean'){known=null;state.textContent=r.status===401?'端末登録を確認できません / 再登録が必要です':r.status===409?'購読情報が登録時と異なります / 再登録の確認が必要です':'設定確認失敗 HTTP '+r.status;return;}
+   known=j.enabled;let usable=false;try{usable=!!(reg&&Notification.permission==='granted'&&await reg.pushManager.getSubscription());}catch{}
+   state.textContent=known?(usable?'通知ON（ブラウザ許可・購読あり）':'通知ON / 端末側の通知許可・購読を確認してください'):'通知OFF';
+  }catch{known=null;state.textContent='通信または端末保存エラー / 状態を再確認してください';}
+  finally{toggle.checked=known===true;toggle.disabled=known===null;busy=false;el('refresh').disabled=false;el('open').disabled=false;}
+ }
+ el('open').onclick=()=>{panel.hidden=!panel.hidden;el('open').textContent=panel.hidden?'通知設定を開く':'通知設定を閉じる';el('open').setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)request();};
+ el('refresh').onclick=()=>request();toggle.onchange=()=>request(toggle.checked);
+ window.addEventListener('src-device-enrolled',()=>{if(!panel.hidden)request();});
+})();
+</script>
+</html>
