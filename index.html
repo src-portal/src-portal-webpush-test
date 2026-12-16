@@ -23,6 +23,12 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
   <p><label>タイトル（最大40文字）<input id="push-title" maxlength="40" style="width:100%;box-sizing:border-box"></label></p>
   <label>本文（最大120文字）<textarea id="push-body" maxlength="120" style="height:100px"></textarea></label>
   <button id="push-send">送信内容を確認</button><pre id="push-result" role="status"></pre>
+  <hr><h3>公開制御・メンバー通知送信（TEST）</h3>
+  <p>架空メンバーのみ。上のタイトル・本文を使用します。</p>
+  <button id="dist-status">公開状態を取得</button><p id="dist-mode">未確認</p>
+  <button id="dist-limited" disabled>限定配信の内容を確認</button>
+  <button id="dist-all" disabled>全メンバー配信の内容を確認</button>
+  <pre id="dist-result" role="status"></pre>
   <hr><h3>通知登録コード発行（TEST）</h3>
   <p>対象：テスト専用の架空メンバー（registration-test-member）</p>
   <button id="registration-issue">テストコード発行・再発行</button>
@@ -119,7 +125,27 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
    mg('preview').textContent=csv;const url=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=issued?'SRC_TEST_issued.csv':'SRC_TEST_status.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   mg('refresh').onclick=()=>mgRequest('status');mg('bulk').onclick=()=>mgRequest('bulk');mg('filter').onchange=mgRender;mg('status-csv').onclick=()=>mgCSV(false);mg('issued-csv').onclick=()=>mgCSV(true);
+  const dist=id=>document.getElementById('dist-'+id);
+  let distBusy=false,distMode=null;
+  function distRender(){dist('status').disabled=distBusy;for(const m of ['limited','all'])dist(m).disabled=distBusy||distMode!==m;dist('mode').textContent=distMode?'公開状態: '+distMode:'未確認';}
+  async function distRequest(target){
+    tick();if(!sessionToken||distBusy)return;
+    const title=document.getElementById('push-title').value.trim(),body=document.getElementById('push-body').value.trim();
+    if(target&&(!title||!body||title.length>40||body.length>120)){dist('result').textContent='上のタイトル・本文を確認してください';return;}
+    const current=generation;distBusy=true;distRender();dist('result').textContent='確認中';
+    const call=async data=>{const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/admin-distribution',{method:'POST',headers:{Authorization:'Bearer '+sessionToken,'Content-Type':'application/json'},body:JSON.stringify(data),cache:'no-store',credentials:'omit',redirect:'error'});const j=await r.json();if(current!==generation)throw Error('session');if(r.status===401||r.status===403){clearSession('管理者セッション拒否 HTTP '+r.status);throw Error('session');}if(!r.ok)throw Error('HTTP '+r.status+' / '+j.error);return j;};
+    try{if(!target){distMode=(await call({action:'status'})).mode;dist('result').textContent='公開状態取得完了';return;}
+      const p=await call({action:'preview',target,title,body});
+      if(!confirm((target==='all'?'全メンバー配信（TEST）':'限定配信（TEST）')+'\n対象 '+p.memberCount+'人 / '+p.deviceCount+'台\nタイトル: '+title+'\n本文: '+body+'\n送信後は取り消せません。送信しますか？')){dist('result').textContent='キャンセル';return;}
+      tick();if(!sessionToken||current!==generation)return;
+      dist('result').textContent='送信中';const j=await call({action:'send',target,title,body,proof:p.proof});
+      dist('result').textContent='対象 '+j.memberCount+'人 / '+j.deviceCount+'台\n受付成功 '+j.acceptedCount+'台 / 失敗 '+j.failedCount+'台（端末到達は未確認）';
+    }catch(e){if(current===generation){distMode=null;dist('result').textContent='処理失敗または結果不明。再送せず確認してください。 '+e.message;}}
+    finally{distBusy=false;distRender();}
+  }
+  dist('status').onclick=()=>distRequest(null);dist('limited').onclick=()=>distRequest('limited');dist('all').onclick=()=>distRequest('all');
   function clearSession(message) {
+    distMode=null;dist('result').textContent='';distRender();
     mgClear();
     generation++; sessionToken=null; expiresAt=0; panel.hidden=true;
     feedback.textContent=''; check.disabled=false; sendResult.textContent=''; issueResult.textContent='';
