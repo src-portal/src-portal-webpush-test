@@ -39,6 +39,18 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
     <button id="dist-commit" type="button" disabled>送信する</button>
   </div>
   <pre id="dist-result" role="status"></pre>
+  <hr><h3>通知送信履歴（TEST）</h3>
+  <button id="hist-open" aria-expanded="false">通知送信履歴を開く</button>
+  <div id="hist-panel" hidden>
+    <button id="hist-refresh">更新</button>
+    <label>表示 <select id="hist-filter"><option value="all">すべて</option><option value="production">本配信</option><option value="test">テスト</option></select></label>
+    <p><input id="hist-search" placeholder="タイトル・本文で検索" style="width:100%;box-sizing:border-box" aria-label="履歴検索"></p>
+    <p>検索・絞り込みは取得済みの履歴が対象です。</p>
+    <div id="hist-list"></div><button id="hist-more" disabled>もっと見る</button>
+    <p><button id="hist-visible" disabled>表示中の履歴をCSV出力</button> <button id="hist-all" disabled>全履歴をCSV出力</button></p>
+    <pre id="hist-message" role="status"></pre><details id="hist-preview-box" hidden><summary>CSVプレビュー</summary><pre id="hist-preview" style="overflow-wrap:anywhere"></pre></details>
+    <button id="hist-save" hidden>CSVファイルを保存</button> <button id="hist-share" hidden>CSVを共有</button>
+  </div>
   <hr><h3>通知登録コード発行（TEST）</h3>
   <p>対象：テスト専用の架空メンバー（registration-test-member）</p>
   <button id="registration-issue">テストコード発行・再発行</button>
@@ -171,7 +183,42 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
     finally{distBusy=false;distRender();}
   }
   dist('status').onclick=()=>distRequest(null);dist('limited').onclick=()=>distRequest('limited');dist('all').onclick=()=>distRequest('all');
+  const hist=id=>document.getElementById('hist-'+id);
+  let histRows=[],histNext=null,histBusy=false,histLoaded=false,histFile=null;
+  const histType=r=>r.target_type==='self'?'管理者専用（'+({pc:'PCのみ',iphone:'iPhoneのみ',both:'PC・iPhone両方'}[r.target_detail]||'対象不明')+'）':r.target_type==='all'?'全メンバー配信':r.target_type==='selected'?'限定配信':r.target_type;
+  function histState(r){
+    if(r.status==='sending'||r.status==='pending')return Date.now()-Date.parse(r.created_at.replace(' ','T')+'Z')>300000?'結果未確定':'送信処理中';
+    if(r.status==='failed'&&r.accepted_count+r.failed_count===0)return '送信中止・未送信';
+    if(r.accepted_count+r.failed_count!==r.device_count)return '結果未確定';
+    return r.failed_count===0?'全台受付成功':r.accepted_count===0?'全台受付失敗':'一部受付失敗';
+  }
+  const histFiltered=()=>histRows.filter(r=>(hist('filter').value==='all'||(hist('filter').value==='test'?r.is_test===1:r.is_test===0))&&(r.title+' '+r.body).toLowerCase().includes(hist('search').value.trim().toLowerCase()));
+  function histRender(){
+    const list=hist('list');list.replaceChildren();const rows=histFiltered();
+    for(const r of rows){const card=document.createElement('details');card.style.cssText='border:1px solid #aaa;border-radius:8px;padding:12px;margin:8px 0;overflow-wrap:anywhere';const summary=document.createElement('summary');summary.style.cursor='pointer';summary.textContent=mgDate(r.created_at)+' / '+histState(r);const title=document.createElement('strong');title.style.display='block';title.textContent=r.title;summary.append(title);const meta=document.createElement('span');meta.textContent=histType(r)+' / '+(r.is_test?'TEST':'本配信')+' / '+r.member_count+'人・'+r.device_count+'台';summary.append(meta);card.append(summary);const body=document.createElement('p');body.style.whiteSpace='pre-wrap';body.textContent=r.body;card.append(body);const counts=document.createElement('p');counts.textContent='受付成功 '+r.accepted_count+'台 / 受付失敗 '+r.failed_count+'台（端末到達は未確認）';card.append(counts);list.append(card);}
+    if(histLoaded&&!rows.length)list.textContent='該当する取得済み履歴はありません。';
+    hist('refresh').disabled=histBusy;hist('more').disabled=histBusy||!histNext;hist('visible').disabled=histBusy||!rows.length;hist('all').disabled=histBusy||!histLoaded;
+  }
+  function histClear(){histRows=[];histNext=null;histLoaded=false;histBusy=false;histFile=null;hist('panel').hidden=true;hist('open').textContent='通知送信履歴を開く';hist('open').setAttribute('aria-expanded','false');hist('search').value='';hist('filter').value='all';hist('message').textContent='';hist('preview').textContent='';hist('preview-box').hidden=true;hist('save').hidden=true;hist('share').hidden=true;histRender();}
+  async function histCall(cursor,limit,current){
+    tick();if(!sessionToken||current!==generation)throw Error('session');
+    const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/admin-history',{method:'POST',headers:{Authorization:'Bearer '+sessionToken,'Content-Type':'application/json'},body:JSON.stringify({cursor,limit}),cache:'no-store',credentials:'omit',redirect:'error'});
+    const j=await r.json();if(current!==generation)throw Error('session');if(r.status===401||r.status===403){clearSession('管理者セッション拒否 HTTP '+r.status);throw Error('session');}if(!r.ok||!Array.isArray(j.rows))throw Error('HTTP '+r.status);return j;
+  }
+  async function histLoad(more){tick();if(!sessionToken||histBusy)return;const current=generation;histBusy=true;histRender();hist('message').textContent='取得中';try{const j=await histCall(more?histNext:null,20,current);if(current!==generation)return;histRows=more?[...histRows,...j.rows]:j.rows;histNext=j.next;histLoaded=true;hist('message').textContent=histRows.length+'件取得済み';}catch(e){if(current===generation)hist('message').textContent='取得失敗 '+e.message;}finally{if(current===generation){histBusy=false;histRender();}}}
+  function histCSV(rows,name){
+    const data=[['送信日時(JST)','配信種別','本配信／テスト','タイトル','本文','対象人数','対象端末数','受付成功台数','受付失敗台数','処理結果'],...rows.map(r=>[mgDate(r.created_at),histType(r),r.is_test?'テスト':'本配信',r.title,r.body,r.member_count,r.device_count,r.accepted_count,r.failed_count,histState(r)])];
+    const csv=data.map(row=>row.map(v=>{let s=String(v);if(/^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}).join(',')).join('\r\n');
+    histFile=new File(['\uFEFF',csv],name,{type:'text/csv;charset=utf-8'});hist('preview').textContent=csv;hist('preview-box').hidden=false;hist('save').hidden=false;hist('share').hidden=!(navigator.canShare&&navigator.canShare({files:[histFile]}));hist('message').textContent=rows.length+'件のCSVを作成しました。「CSVファイルを保存」を押してください。';
+  }
+  hist('save').onclick=()=>{tick();if(!sessionToken||!histFile)return;const url=URL.createObjectURL(histFile);const a=document.createElement('a');a.href=url;a.download=histFile.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);};
+  hist('share').onclick=async()=>{tick();if(!sessionToken||!histFile)return;try{await navigator.share({files:[histFile]});}catch{}};
+  hist('visible').onclick=()=>{tick();if(sessionToken&&!histBusy)histCSV(histFiltered(),'SRC_history_visible.csv');};
+  hist('all').onclick=async()=>{tick();if(!sessionToken||histBusy||!confirm('全履歴を取得してCSVを作成しますか？'))return;const current=generation;histBusy=true;histFile=null;hist('save').hidden=true;hist('share').hidden=true;hist('preview').textContent='';hist('preview-box').hidden=true;histRender();try{let rows=[],cursor=null;do{const j=await histCall(cursor,200,current);rows.push(...j.rows);cursor=j.next;hist('message').textContent=rows.length+'件取得中';}while(cursor);if(current===generation)histCSV(rows,'SRC_history_all.csv');}catch(e){if(current===generation)hist('message').textContent='全履歴取得失敗（CSV未作成） '+e.message;}finally{if(current===generation){histBusy=false;histRender();}}};
+  hist('open').onclick=()=>{tick();if(!sessionToken)return;const open=hist('panel').hidden;hist('panel').hidden=!open;hist('open').textContent=open?'通知送信履歴を閉じる':'通知送信履歴を開く';hist('open').setAttribute('aria-expanded',String(open));if(open&&!histLoaded)histLoad(false);};
+  hist('refresh').onclick=()=>histLoad(false);hist('more').onclick=()=>histLoad(true);hist('filter').onchange=histRender;hist('search').oninput=histRender;
   function clearSession(message) {
+    histClear();
     if(distPending)distPending.finish(false);
     distMode=null;dist('result').textContent='';distRender();
     mgClear();
