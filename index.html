@@ -39,11 +39,6 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
     <button id="dist-commit" type="button" disabled>送信する</button>
   </div>
   <pre id="dist-result" role="status"></pre>
-  <hr><h3>サーバー安全性検証（TEMP TEST）</h3>
-  <p>架空メンバーのみ。公開状態 all、対象3人 / 4台の場合だけ実行します。期限切れは通知0件、二重送信は正常送信1回のみを期待します。</p>
-  <button id="dist-test-exp" disabled>期限切れ拒否テスト（約125秒）</button>
-  <button id="dist-test-dup" disabled>二重送信防止テスト</button>
-  <pre id="dist-test-result" role="status"></pre>
   <hr><h3>通知登録コード発行（TEST）</h3>
   <p>対象：テスト専用の架空メンバー（registration-test-member）</p>
   <button id="registration-issue">テストコード発行・再発行</button>
@@ -155,7 +150,7 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
       dist('confirm').hidden=false;dist('commit').disabled=false;update();
     });
   }
-  function distRender(){for(const id of ['test-exp','test-dup'])dist(id).disabled=distBusy||distMode!=='all';dist('status').disabled=distBusy;for(const m of ['limited','all'])dist(m).disabled=distBusy||distMode!==m;dist('mode').textContent=distMode?'公開状態: '+distMode:'未確認';}
+  function distRender(){dist('status').disabled=distBusy;for(const m of ['limited','all'])dist(m).disabled=distBusy||distMode!==m;dist('mode').textContent=distMode?'公開状態: '+distMode:'未確認';}
   async function distRequest(target){
     tick();if(!sessionToken||distBusy)return;
     const title=document.getElementById('push-title').value.trim(),body=document.getElementById('push-body').value.trim();
@@ -176,41 +171,7 @@ local.onclick=async()=>{try{await reg.showNotification('SRC 通知テスト',{bo
     finally{distBusy=false;distRender();}
   }
   dist('status').onclick=()=>distRequest(null);dist('limited').onclick=()=>distRequest('limited');dist('all').onclick=()=>distRequest('all');
-  async function distSafetyTest(expired){
-    tick();if(!sessionToken||distBusy||distMode!=='all')return;
-    const current=generation, out=dist('test-result');
-    const title=expired?'SRC サーバー期限切れ検証':'SRC サーバー二重送信検証';
-    const body=expired?'期限切れ要求の拒否確認（通知なしが正常）':'同一確認情報の再送拒否確認（各端末1件が正常）';
-    if(!confirm(title+' / 対象3人・4台のみ。'+(expired?'通知0件を期待します。':'正常送信1回と同一要求の再実行を行います。')+' 実行しますか？'))return;
-    distBusy=true;distRender();out.textContent='事前確認中';
-    const call=async data=>{
-      tick();if(!sessionToken||current!==generation)throw Error('session');
-      const r=await fetch('https://src-portal-webpush-test.hhoribe.workers.dev/admin-distribution',{method:'POST',headers:{Authorization:'Bearer '+sessionToken,'Content-Type':'application/json'},body:JSON.stringify(data),cache:'no-store',credentials:'omit',redirect:'error'});
-      const j=await r.json();if(current!==generation)throw Error('session');
-      if(r.status===401||r.status===403){clearSession('管理者セッション拒否 HTTP '+r.status);throw Error('session');}
-      return {status:r.status,j};
-    };
-    try{
-      const base={target:'all',title,body};
-      const p=await call({action:'preview',...base});
-      if(p.status!==200||p.j.memberCount!==3||p.j.deviceCount!==4||typeof p.j.proof!=='string')throw Error('事前確認失敗または対象不一致 HTTP '+p.status);
-      const req={action:'send',...base,proof:p.j.proof};
-      if(expired){
-        const until=performance.now()+125000;
-        while(performance.now()<until){tick();if(current!==generation||!sessionToken)return;out.textContent='対象3人 / 4台。期限切れ待機: '+Math.ceil((until-performance.now())/1000)+'秒';await new Promise(r=>setTimeout(r,500));}
-        const a=await call(req);out.textContent='期限切れ要求: HTTP '+a.status+' / '+(a.j.error||'受付成功 '+a.j.acceptedCount+'台')+'\n'+(a.status===409&&a.j.error==='preview_changed'?'期待する拒否応答':'想定外。再実行せず確認してください。');
-      }else{
-        const a=await call(req);out.textContent='1回目: HTTP '+a.status+' / '+(a.j.error||'受付成功 '+a.j.acceptedCount+'台 / 失敗 '+a.j.failedCount+'台');
-        if(a.status!==200||a.j.acceptedCount!==4||a.j.failedCount!==0)return;
-        const b=await call(req);out.textContent+='\n2回目: HTTP '+b.status+' / '+(b.j.error||'受付成功 '+b.j.acceptedCount+'台')+'\n'+(b.status===409&&b.j.error==='already_claimed_or_changed'?'期待する拒否応答':'想定外。再実行せず確認してください。');
-      }
-    }catch(e){if(current===generation)out.textContent+='\n処理失敗または結果不明。再実行せず確認してください。';}
-    finally{distBusy=false;distMode=null;distRender();}
-  }
-  dist('test-exp').onclick=()=>distSafetyTest(true);
-  dist('test-dup').onclick=()=>distSafetyTest(false);
   function clearSession(message) {
-    dist('test-result').textContent='';
     if(distPending)distPending.finish(false);
     distMode=null;dist('result').textContent='';distRender();
     mgClear();
